@@ -59,9 +59,11 @@ def weekly_panel(repository, day):
     return panel("hafta", "Son 7 gün", chart + details)
 
 
-def render(app, day, message="", failed=False):
+def render(app, day, message="", failed=False, metric=""):
     devices = app.devices.repository.list()
     readings = list(reversed(app.measurements.repository.between(day, day)))
+    if metric in MEASUREMENT_TYPES:
+        readings = [row for row in readings if row["metric"] == metric]
     weekly = weekly_panel(app.measurements.repository, day)
     statuses = list(app.goals.statuses(day))
     alerts = app.alerts.repository.list()
@@ -105,7 +107,20 @@ def render(app, day, message="", failed=False):
         model = MEASUREMENT_TYPES[row["metric"]]
         reading_rows.append((safe(row["device_name"]), model.label,
                              model.display(row["value"]), safe(row["recorded_at"][11:16])))
-    reading_panel = panel("olcumler", "Ölçümler", new_reading + f'<p><a class="export" href="/export.csv?day={day}">Günlük ölçümleri CSV indir</a></p>' +
+    filter_options = ['<option value="">Tüm ölçümler</option>']
+    for key, model in MEASUREMENT_TYPES.items():
+        selected = " selected" if key == metric else ""
+        filter_options.append(f'<option value="{key}"{selected}>{model.label}</option>')
+    measurement_filter = f"""
+        <form method="get" action="/#olcumler">
+            <input type="hidden" name="day" value="{day}">
+            <label>Ölçüm türü
+                <select name="metric">{"".join(filter_options)}</select>
+            </label>
+            <button>Filtrele</button>
+        </form>
+    """
+    reading_panel = panel("olcumler", "Ölçümler", new_reading + measurement_filter + f'<p><a class="export" href="/export.csv?day={day}">Günlük ölçümleri CSV indir</a></p>' +
                           table(("Cihaz", "Tür", "Değer", "Saat"), reading_rows))
 
     new_goal = form("goal", f"""
@@ -132,7 +147,13 @@ def render(app, day, message="", failed=False):
                     "Okundu işaretle", day) if not row["is_read"] else "Okundu"
         alert_rows.append((ALERT_TYPES[row["kind"]].label, safe(row["message"]),
                            safe(row["created_at"].replace("T", " ")), read))
-    alert_panel = panel("bildirimler", "Bildirimler", table(("Tür", "Mesaj", "Zaman", "Durum"), alert_rows))
+    read_all_button = ""
+    if any(not row["is_read"] for row in alerts):
+        read_all_button = form("read-all", "", "Tümünü okundu işaretle", day)
+    alert_panel = panel(
+        "bildirimler", "Bildirimler",
+        read_all_button + table(("Tür", "Mesaj", "Zaman", "Durum"), alert_rows),
+    )
 
     demo = form("demo", "", "Örnek veri yükle", day)
     notice = f'<p role="status" class="notice {"error" if failed else ""}">{safe(message)}</p>' if message else ""
@@ -195,7 +216,11 @@ class Dashboard:
                 csv = export_day(HealthApp(connection).measurements.repository, day)
                 return self.reply(start_response, "200 OK", csv, "text/csv",
                                   [("Content-Disposition", f'attachment; filename="olcumler-{day}.csv"')])
-            page = render(HealthApp(connection), day, "İşlem tamamlandı." if "saved" in query else "")
+            page = render(
+                HealthApp(connection), day,
+                "İşlem tamamlandı." if "saved" in query else "",
+                metric=query.get("metric", [""])[0],
+            )
         return self.reply(start_response, "200 OK", page)
 
     @staticmethod
@@ -215,6 +240,10 @@ class Dashboard:
             app.goals.archive(int(field("id")))
         elif path == "/read":
             app.alerts.mark_read(int(field("id")))
+        elif path == "/read-all":
+            for alert in app.alerts.repository.list():
+                if not alert["is_read"]:
+                    app.alerts.mark_read(alert["id"])
         elif path == "/demo":
             app.load_demo(day)
         else:
