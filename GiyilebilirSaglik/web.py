@@ -59,7 +59,7 @@ def weekly_panel(repository, day):
     return panel("hafta", "Son 7 gün", chart + details)
 
 
-def render(app, day, message="", failed=False, metric=""):
+def render(app, day, message="", failed=False, metric="", unread_only=False):
     devices = app.devices.repository.list()
     readings = list(reversed(app.measurements.repository.between(day, day)))
     if metric in MEASUREMENT_TYPES:
@@ -143,6 +143,8 @@ def render(app, day, message="", failed=False, metric=""):
 
     alert_rows = []
     for row in alerts:
+        if unread_only and row["is_read"]:
+            continue
         read = form("read", f'<input type="hidden" name="id" value="{row["id"]}">',
                     "Okundu işaretle", day) if not row["is_read"] else "Okundu"
         alert_rows.append((ALERT_TYPES[row["kind"]].label, safe(row["message"]),
@@ -150,9 +152,18 @@ def render(app, day, message="", failed=False, metric=""):
     read_all_button = ""
     if any(not row["is_read"] for row in alerts):
         read_all_button = form("read-all", "", "Tümünü okundu işaretle", day)
+    filter_links = []
+    for label, only_unread in (("Tümü", False), ("Okunmamış", True)):
+        params = {"day": day, "metric": metric}
+        if only_unread:
+            params["alerts"] = "unread"
+        href = safe("/?" + urlencode(params) + "#bildirimler")
+        current = ' aria-current="true"' if only_unread == unread_only else ""
+        filter_links.append(f'<a class="export" href="{href}"{current}>{label}</a>')
+    alert_filter = "<p>" + " · ".join(filter_links) + "</p>"
     alert_panel = panel(
         "bildirimler", "Bildirimler",
-        read_all_button + table(("Tür", "Mesaj", "Zaman", "Durum"), alert_rows),
+        alert_filter + read_all_button + table(("Tür", "Mesaj", "Zaman", "Durum"), alert_rows),
     )
 
     demo = form("demo", "", "Örnek veri yükle", day)
@@ -220,6 +231,7 @@ class Dashboard:
                 HealthApp(connection), day,
                 "İşlem tamamlandı." if "saved" in query else "",
                 metric=query.get("metric", [""])[0],
+                unread_only=query.get("alerts", [""])[0] == "unread",
             )
         return self.reply(start_response, "200 OK", page)
 
