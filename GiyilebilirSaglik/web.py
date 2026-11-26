@@ -59,9 +59,14 @@ def weekly_panel(repository, day):
     return panel("hafta", "Son 7 gün", chart + details)
 
 
-def render(app, day, message="", failed=False, metric="", unread_only=False):
+def render(app, day, message="", failed=False, metric="", unread_only=False, device_filter=""):
     devices = app.devices.repository.list()
     readings = list(reversed(app.measurements.repository.between(day, day)))
+    device_options = {str(row["id"]): row["name"] for row in devices}
+    if device_filter not in device_options:
+        device_filter = ""
+    if device_filter:
+        readings = [row for row in readings if str(row["device_id"]) == device_filter]
     if metric in MEASUREMENT_TYPES:
         readings = [row for row in readings if row["metric"] == metric]
     weekly = weekly_panel(app.measurements.repository, day)
@@ -111,9 +116,18 @@ def render(app, day, message="", failed=False, metric="", unread_only=False):
     for key, model in MEASUREMENT_TYPES.items():
         selected = " selected" if key == metric else ""
         filter_options.append(f'<option value="{key}"{selected}>{model.label}</option>')
+    device_filter_options = ['<option value="">Tüm cihazlar</option>']
+    for key, name in device_options.items():
+        selected = " selected" if key == device_filter else ""
+        device_filter_options.append(f'<option value="{key}"{selected}>{safe(name)}</option>')
+    alerts_query = '<input type="hidden" name="alerts" value="unread">' if unread_only else ""
     measurement_filter = f"""
         <form method="get" action="/#olcumler">
             <input type="hidden" name="day" value="{day}">
+            {alerts_query}
+            <label>Cihaz
+                <select name="device_filter">{"".join(device_filter_options)}</select>
+            </label>
             <label>Ölçüm türü
                 <select name="metric">{"".join(filter_options)}</select>
             </label>
@@ -154,7 +168,7 @@ def render(app, day, message="", failed=False, metric="", unread_only=False):
         read_all_button = form("read-all", "", "Tümünü okundu işaretle", day)
     filter_links = []
     for label, only_unread in (("Tümü", False), ("Okunmamış", True)):
-        params = {"day": day, "metric": metric}
+        params = {"day": day, "metric": metric, "device_filter": device_filter}
         if only_unread:
             params["alerts"] = "unread"
         href = safe("/?" + urlencode(params) + "#bildirimler")
@@ -231,6 +245,7 @@ class Dashboard:
                 HealthApp(connection), day,
                 "İşlem tamamlandı." if "saved" in query else "",
                 metric=query.get("metric", [""])[0],
+                device_filter=query.get("device_filter", [""])[0],
                 unread_only=query.get("alerts", [""])[0] == "unread",
             )
         return self.reply(start_response, "200 OK", page)
