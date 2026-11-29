@@ -38,10 +38,24 @@ class DevicePausedAlert(Alert):
 
     def message(self):
         return f"“{self.subject}” cihazı duraklatıldı."
+class HighPulseAlert(Alert):
+    label = "Nabız"
+
+    def message(self):
+        return f"Nabız çok yüksek: {self.subject} atım/dk."
+
+
+class LowPulseAlert(Alert):
+    label = "Nabız"
+
+    def message(self):
+        return f"Nabız çok düşük: {self.subject} atım/dk."
 
 
 ALERT_TYPES = {
     "goal_reached": GoalReachedAlert,
     "device_registered": DeviceRegisteredAlert,
     "device_paused": DevicePausedAlert,
+    "pulse_high": HighPulseAlert,
+    "pulse_low": LowPulseAlert,
 }

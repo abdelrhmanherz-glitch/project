@@ -1,4 +1,5 @@
 from alert.repository import AlertRepository
+from alert.pulse import PulseAlertChecker
 from alert.service import AlertService
 from common import DomainError
 from device.repository import DeviceRepository
@@ -16,6 +17,7 @@ class HealthApp:
         self.measurements = MeasurementService(MeasurementRepository(connection), self.devices)
         self.goals = GoalService(GoalRepository(connection), self.measurements.repository)
         self.alerts = AlertService(AlertRepository(connection))
+        self.pulse_checker = PulseAlertChecker(self.alerts)
 
     def initialize(self):
         self.devices.repository.create_table()
@@ -43,9 +45,10 @@ class HealthApp:
 
     def record(self, device_id, metric, value, recorded_at):
         measurement_id, day = self.measurements.record(device_id, metric, value, recorded_at)
+        if metric == "pulse":
+            self.pulse_checker.check(float(value), day)
         self.evaluate(day)
         return measurement_id
-
     def evaluate(self, day):
         for row, _, reached in self.goals.statuses(day, active_only=True):
             if reached:
