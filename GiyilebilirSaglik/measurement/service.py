@@ -1,6 +1,7 @@
 from datetime import datetime
 from common import DomainError
 from .models import MEASUREMENT_TYPES
+from .validation import validate_measurement
 
 
 class MeasurementService:
@@ -12,6 +13,8 @@ class MeasurementService:
         measurement_type = MEASUREMENT_TYPES.get(metric)
         if measurement_type is None:
             raise DomainError("Geçerli bir ölçüm türü seçin.")
+        #(geçersizse DomainError).
+        value = validate_measurement(metric, value)
         measurement = measurement_type(value)
         self.devices.verify_metric(device_id, metric)
         try:
