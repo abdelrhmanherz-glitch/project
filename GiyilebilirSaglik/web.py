@@ -10,6 +10,7 @@ from device.models import DEVICE_TYPES
 from goal.models import GOAL_TYPES
 from measurement.export import export_day
 from measurement.history import MeasurementHistory
+from measurement.report import WeeklyReportBuilder
 from measurement.models import MEASUREMENT_TYPES
 
 
@@ -56,7 +57,10 @@ def weekly_panel(repository, day):
         rows.append((label, amount, pulse, sleep))
     chart = '<ol class="chart" aria-label="Günlük adım grafiği">' + "".join(bars) + "</ol>"
     details = table(("Tarih", "Adım", "Ort. nabız (atım/dk)", "Uyku (saat)"), rows)
-    return panel("hafta", "Son 7 gün", chart + details)
+    report = WeeklyReportBuilder(repository).build(date.fromisoformat(day))
+    summary = f"<p>{escape(report.text())}</p>"
+    return panel("hafta", "Son 7 gün", summary + chart + details)
+
 
 
 def render(app, day, message="", failed=False, metric="", unread_only=False, device_filter=""):
