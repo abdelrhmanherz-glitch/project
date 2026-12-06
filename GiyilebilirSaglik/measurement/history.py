@@ -17,6 +17,10 @@ class MeasurementHistory:
 
     def week(self, end):
         start = end - timedelta(days=min(6, end.toordinal() - 1))
+        return self.days_between(start, end)
+
+    def days_between(self, start, end):
+        # start ve end date nesneleridir; iki gün de aralığa dahildir.
         days = [
             start + timedelta(days=offset)
             for offset in range((end - start).days + 1)
