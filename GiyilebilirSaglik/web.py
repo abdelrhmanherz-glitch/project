@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
@@ -10,7 +10,14 @@ from device.models import DEVICE_TYPES
 from goal.models import GOAL_TYPES
 from measurement.export import export_day
 from measurement.history import MeasurementHistory
+from measurement.importer import import_csv
+from measurement.monthly import MonthlyReportBuilder
+from measurement.records import RecordsBook
 from measurement.report import WeeklyReportBuilder
+from measurement.sleep import SleepCoach
+from measurement.streaks import StreakFinder
+from measurement.trends import WeeklyTrend, trend_line
+from measurement.zones import PulseZoneAnalyzer, zone_text
 from measurement.models import MEASUREMENT_TYPES
 
 
@@ -62,6 +69,26 @@ def weekly_panel(repository, day):
     return panel("hafta", "Son 7 gün", summary + chart + details)
 
 
+def reports_panel(app, day):
+    repository = app.measurements.repository
+    when = date.fromisoformat(day)
+    lines = [MonthlyReportBuilder(repository).build(when).text()]
+    for result in WeeklyTrend(repository).compare(when):
+        lines.append(trend_line(result))
+    week_start = (when - timedelta(days=6)).isoformat()
+    lines.append(zone_text(PulseZoneAnalyzer(repository).analyze(week_start, day)))
+    sleep_report = SleepCoach(repository).weekly(when)
+    lines.append(sleep_report.text())
+    if sleep_report.advice():
+        lines.append(sleep_report.advice())
+    step_goals = [row for row in app.goals.repository.list(active_only=True) if row["kind"] == "steps"]
+    if step_goals:
+        lines.append(StreakFinder(repository).steps(step_goals[0]["target"], when).text())
+    lines.append(RecordsBook(repository).collect(when).text())
+    items = "".join(f"<li>{escape(line)}</li>" for line in lines)
+    return panel("raporlar", "Raporlar", f"<ul>{items}</ul>")
+
+
 
 def render(app, day, message="", failed=False, metric="", unread_only=False, device_filter=""):
     devices = app.devices.repository.list()
@@ -74,6 +101,7 @@ def render(app, day, message="", failed=False, metric="", unread_only=False, dev
     if metric in MEASUREMENT_TYPES:
         readings = [row for row in readings if row["metric"] == metric]
     weekly = weekly_panel(app.measurements.repository, day)
+    reports = reports_panel(app, day)
     statuses = list(app.goals.statuses(day))
     alerts = app.alerts.repository.list()
     active_devices = [row for row in devices if row["active"]]
@@ -138,8 +166,12 @@ def render(app, day, message="", failed=False, metric="", unread_only=False, dev
             <button>Filtrele</button>
         </form>
     """
+    import_form = form("import", f"""
+        <label>Cihaz<select name="device_id" required>{choices}</select></label>
+        <label>CSV metni<textarea name="csv" rows="4" required></textarea></label>
+        """, "CSV içe aktar", day) if choices else ""
     reading_panel = panel("olcumler", "Ölçümler", new_reading + measurement_filter + f'<p><a class="export" href="/export.csv?day={day}">Günlük ölçümleri CSV indir</a></p>' +
-                          table(("Cihaz", "Tür", "Değer", "Saat"), reading_rows))
+                          import_form + table(("Cihaz", "Tür", "Değer", "Saat"), reading_rows))
 
     new_goal = form("goal", f"""
         <label>Tür<select name="kind">{goal_types}</select></label>
@@ -190,14 +222,14 @@ def render(app, day, message="", failed=False, metric="", unread_only=False, dev
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Giyilebilir Sağlık Takip Sistemi</title><link rel="stylesheet" href="/style.css"></head>
 <body><header><div class="wrap bar"><a class="brand" href="/">Sağlık Takip</a>
-<nav aria-label="Bölümler"><a href="#cihazlar">Cihazlar</a><a href="#olcumler">Ölçümler</a><a href="#hafta">Son 7 gün</a>
+<nav aria-label="Bölümler"><a href="#cihazlar">Cihazlar</a><a href="#olcumler">Ölçümler</a><a href="#hafta">Son 7 gün</a><a href="#raporlar">Raporlar</a>
 <a href="#hedefler">Hedefler</a><a href="#bildirimler">Bildirimler</a></nav></div></header>
 <main class="wrap"><div class="hero"><div><h1>Giyilebilir Sağlık<br>Takip Sistemi</h1>
 <p>Cihazlarınızı, günlük ölçümlerinizi ve hedeflerinizi tek panelde takip edin.</p></div>
 <div class="tools"><form method="get"><label>Takip tarihi<input type="date" name="day" value="{day}" required></label>
 <button>Göster</button></form>{demo}</div></div>
 {notice}<div class="cards">{cards}</div>
-{weekly}{device_panel}{reading_panel}{goal_panel}{alert_panel}</main></body></html>"""
+{weekly}{reports}{device_panel}{reading_panel}{goal_panel}{alert_panel}</main></body></html>"""
 
 
 class Dashboard:
@@ -225,13 +257,16 @@ class Dashboard:
                 fields = parse_qs(environ["wsgi.input"].read(length).decode("utf-8"), keep_blank_values=True)
                 day = date.fromisoformat(fields.get("day", [today])[0]).isoformat()
                 with self.db.session() as connection:
-                    self.perform(HealthApp(connection), path, fields, day)
+                    message = self.perform(HealthApp(connection), path, fields, day)
             except (KeyError, ValueError) as error:
                 message = str(error) if isinstance(error, DomainError) else "Form bilgilerini kontrol edin."
                 with self.db.session() as connection:
                     page = render(HealthApp(connection), day, message, True)
                 return self.reply(start_response, "400 Bad Request", page)
-            redirect = "/?" + urlencode({"day": day, "saved": "1"})
+            params = {"day": day, "saved": "1"}
+            if message:
+                params["msg"] = message
+            redirect = "/?" + urlencode(params)
             start_response("303 See Other", [("Location", redirect), ("Content-Length", "0")])
             return [b""]
         if method != "GET" or path not in ("/", "/export.csv"):
@@ -245,9 +280,10 @@ class Dashboard:
                 csv = export_day(HealthApp(connection).measurements.repository, day)
                 return self.reply(start_response, "200 OK", csv, "text/csv",
                                   [("Content-Disposition", f'attachment; filename="olcumler-{day}.csv"')])
+            notice = query.get("msg", [""])[0] or ("İşlem tamamlandı." if "saved" in query else "")
             page = render(
                 HealthApp(connection), day,
-                "İşlem tamamlandı." if "saved" in query else "",
+                notice,
                 metric=query.get("metric", [""])[0],
                 device_filter=query.get("device_filter", [""])[0],
                 unread_only=query.get("alerts", [""])[0] == "unread",
@@ -259,6 +295,7 @@ class Dashboard:
         def field(name):
             return fields[name][0]
 
+        message = None
         if path == "/device":
             app.register(field("kind"), field("name"), field("serial"))
         elif path == "/toggle":
@@ -275,10 +312,14 @@ class Dashboard:
             for alert in app.alerts.repository.list():
                 if not alert["is_read"]:
                     app.alerts.mark_read(alert["id"])
+        elif path == "/import":
+            accepted, errors = import_csv(app.measurements, int(field("device_id")), field("csv"))
+            message = f"{accepted} kayıt içe aktarıldı, {len(errors)} satır atlandı."
         elif path == "/demo":
             app.load_demo(day)
         else:
             raise DomainError("İşlem bulunamadı.")
+        return message
 
     @staticmethod
     def reply(start_response, status, body, mime="text/html", extra_headers=()):
